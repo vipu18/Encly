@@ -18,7 +18,11 @@ uuid = { version="1", features=["v4"] }
 tempfile = "3"
 fs2 = "0.4"
 dirs = "6"
+rusqlite = {version="0.35", features=["bundled-sqlcipher"]}
+arboard = {version="3.7",default-features=false,features=["wayland-data-control"]}
+zip = {version="4", default-features=false,features=["deflate"]}
 
 [profile.release]
 strip = true
 opt-level = 2
+
