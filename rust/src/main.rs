@@ -1,1 +1,2 @@
+mod vault;
 fn main() {}
