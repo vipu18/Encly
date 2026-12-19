@@ -9,10 +9,12 @@ const THEMES: [(&str, [u8; 3]); 5] = [
 #[derive(Default)]
 pub struct Extras {
     pub guard: privacy::Guard,
+    pub font: Option<usize>,
     pub current: String,
     pub next: String,
     pub again: String,
     pub action: usize,
+    pub migrate: bool,
     pub danger: String,
     pub recovery: bool,
     pub tag: String,
@@ -77,6 +79,15 @@ impl App {
         let x = &mut self.extra;
         ui.heading(tr(x.lang, "Settings"));
         ui.label("Appearance");
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in ["Source Sans", "IBM Plex", "Playfair"].iter().enumerate() {
+                if ui.selectable_label(x.font == Some(i), *name).clicked() {
+                    v.data["_ui"]["font"] = json!(i);
+                    self.dirty = true
+                }
+            }
+        });
+        ui.small("Navigation language · some controls remain in English");
         ui.horizontal_wrapped(|ui| {
             for (i, (theme, _)) in THEMES.iter().enumerate() {
                 if ui
@@ -200,7 +211,18 @@ impl App {
             .into();
             x.reset()
         }
-        if x.action > 0 && ui.button("Disable selected credential").clicked() {
+        if x.action == 1 {
+            ui.label("Disabling makes decoy data inaccessible. Export first. Type DISABLE DECOY to proceed.");
+            ui.text_edit_singleline(&mut x.danger);
+        }
+        if x.action > 0
+            && ui
+                .add_enabled(
+                    x.action != 1 || x.danger == "DISABLE DECOY",
+                    egui::Button::new("Disable selected credential"),
+                )
+                .clicked()
+        {
             self.msg = match v.configure(&self.path, &x.current, x.action, "") {
                 Ok(()) => "Credential disabled.",
                 Err(e) => e,
@@ -259,6 +281,11 @@ impl App {
     pub fn appearance(&mut self, ctx: &egui::Context) {
         let Some(v) = self.v.as_ref() else { return };
         let opts = &v.data["_ui"];
+        let font = opts["font"].as_u64().unwrap_or(0).min(2) as usize;
+        if self.extra.font != Some(font) {
+            fonts(ctx, font);
+            self.extra.font = Some(font)
+        }
         self.extra.lang = opts["lang"].as_u64().unwrap_or(0).min(9) as usize;
         let dark = match opts["mode"].as_str() {
             Some("Light") => false,
@@ -370,6 +397,10 @@ pub fn controls(
                 ("green", Color32::LIGHT_GREEN),
                 ("blue", Color32::LIGHT_BLUE),
                 ("yellow", Color32::YELLOW),
+                ("orange", Color32::from_rgb(230, 114, 31)),
+                ("pink", Color32::from_rgb(217, 95, 146)),
+                ("purple", Color32::from_rgb(157, 98, 196)),
+                ("teal", Color32::from_rgb(28, 146, 149)),
             ] {
                 if ui
                     .selectable_label(r["color"] == name, RichText::new("●").color(color))
@@ -436,4 +467,50 @@ pub fn tr(lang: usize, key: &str) -> &str {
     TEXT.get_or_init(|| serde_json::from_str(include_str!("labels.json")).unwrap())[key][lang]
         .as_str()
         .unwrap_or(key)
+}
+
+pub fn fonts(ctx: &egui::Context, index: usize) {
+    let choices: [&'static [u8]; 3] = [
+        include_bytes!(
+            "../../shared/src/commonMain/composeResources/font/source_sans3_variable.ttf"
+        ),
+        include_bytes!(
+            "../../shared/src/commonMain/composeResources/font/ibm_plex_sans_variable.ttf"
+        ),
+        include_bytes!(
+            "../../shared/src/commonMain/composeResources/font/playfair_display_variable.ttf"
+        ),
+    ];
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "body".into(),
+        egui::FontData::from_static(choices[index]).into(),
+    );
+    defs.font_data.insert(
+        "arabic".into(),
+        egui::FontData::from_static(include_bytes!(
+            "../../desktopApp/src/desktopMain/resources/fonts/NotoSansArabic-Regular.ttf"
+        ))
+        .into(),
+    );
+    let family = defs
+        .families
+        .get_mut(&egui::FontFamily::Proportional)
+        .unwrap();
+    family.insert(0, "body".into());
+    family.push("arabic".into());
+    ctx.set_fonts(defs);
+}
+pub fn tint(n: &Value) -> Option<Color32> {
+    Some(match n["color"].as_str()? {
+        "red" => Color32::from_rgb(210, 82, 85),
+        "green" => Color32::from_rgb(26, 158, 106),
+        "blue" => Color32::from_rgb(44, 138, 211),
+        "yellow" => Color32::from_rgb(201, 157, 22),
+        "orange" => Color32::from_rgb(230, 114, 31),
+        "pink" => Color32::from_rgb(217, 95, 146),
+        "purple" => Color32::from_rgb(157, 98, 196),
+        "teal" => Color32::from_rgb(28, 146, 149),
+        _ => return None,
+    })
 }

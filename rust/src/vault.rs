@@ -240,12 +240,45 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("vault.bin");
         let pass = "test four five six seven";
+        let legacy = dir.path().join("old.bin");
+        let salt = random::<32>();
+        let dev = device(&salt, true).unwrap();
+        let mut h = b"ENCLYRS1".to_vec();
+        h.extend(salt);
+        let mut original = blank();
+        original["notes"] = json!([crate::entry(false, 0)]);
+        let bytes = seal(&derive(pass, &salt, &dev).unwrap(), h, &original).unwrap();
+        write(&legacy, &bytes, false).unwrap();
+        assert!(Vault::unlock(&legacy, "bad password", false).is_err());
+        assert_eq!(read(&legacy).unwrap(), bytes);
+        assert_eq!(Vault::unlock(&legacy, pass, false).unwrap().data, original);
         let mut v = Vault::unlock(&path, pass, true).unwrap();
         let mut note = crate::entry(false, 0);
         note["title"] = json!("keyring round trip");
         v.data["notes"] = json!([note]);
+        v.data["tasks"] = json!([crate::entry(true, 0)]);
         v.save(&path, true).unwrap();
-        drop(v);
+        let mut app = crate::App::new(path.clone());
+        app.v = Some(v);
+        let ctx = eframe::egui::Context::default();
+        for page in 0..7 {
+            app.page = page;
+            app.selected = None;
+            let response = ctx.run(Default::default(), |ctx| {
+                app.appearance(ctx);
+                eframe::egui::CentralPanel::default().show(ctx, |ui| match page {
+                    4 => {
+                        app.backup(ui);
+                        app.transfers(ui)
+                    }
+                    5 => app.tags(ui),
+                    6 => app.settings(ui),
+                    _ => app.edit(ui),
+                });
+            });
+            assert!(!response.shapes.is_empty());
+        }
+        drop(app);
         assert!(Vault::unlock(&path, "bad password", false).is_err());
         assert_eq!(
             Vault::unlock(&path, pass, false).unwrap().data["notes"][0]["title"],

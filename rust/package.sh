@@ -4,6 +4,7 @@ mkdir AppDir
 cp rust/target/release/encly-rust AppDir/AppRun
 cp desktopApp/packaging/icons/icon.png AppDir/encly-rust.png
 cp LICENSE AppDir/
+cp -r licenses/fonts AppDir/font-licenses
 cat > AppDir/encly-rust.desktop <<'EOF'
 [Desktop Entry]
 Name=Encly Rust

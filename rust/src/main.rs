@@ -160,6 +160,22 @@ impl App {
             return;
         }
         let create = !self.path.exists();
+        if !create && !self.extra.migrate {
+            use std::io::Read;
+            let mut header = [0u8; 8];
+            if std::fs::File::open(&self.path)
+                .and_then(|mut f| f.read_exact(&mut header))
+                .is_ok()
+                && &header == b"ENCLYRS1"
+            {
+                ui.label("This is a previous Rust vault. Back up your notes with the old app before continuing. Conversion to SQLCipher is one-way.");
+                ui.checkbox(
+                    &mut self.extra.migrate,
+                    "Convert my vault on successful unlock",
+                );
+                return;
+            }
+        }
         if !create && ui.button("Recover with 12 words").clicked() {
             self.extra.recovery = true;
             self.pass.zeroize();
@@ -290,6 +306,7 @@ impl App {
                 Ok(data) => {
                     let mut data = data;
                     blocks::restore(&mut data);
+                    data["_ui"] = v.data["_ui"].clone();
                     v.data = data;
                     self.dirty = true;
                     self.words.zeroize();
@@ -340,10 +357,12 @@ impl App {
                 } else {
                     list[i]["isPinned"] != true
                 },
+                std::cmp::Reverse(list[i]["priority"].as_u64().unwrap_or(0)),
                 std::cmp::Reverse(i),
             )
         });
         if !self.selected.is_some_and(|i| ids.contains(&i)) {
+            self.confirm = false;
             self.selected = ids.first().copied()
         }
         egui::SidePanel::left("entries")
@@ -410,7 +429,12 @@ impl App {
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 38.],
-                                    egui::SelectableLabel::new(self.selected == Some(i), label),
+                                    egui::SelectableLabel::new(
+                                        self.selected == Some(i),
+                                        RichText::new(label).color(
+                                            features::tint(r).unwrap_or(ui.visuals().text_color()),
+                                        ),
+                                    ),
                                 )
                                 .clicked()
                             {
@@ -484,6 +508,9 @@ impl App {
             return;
         }
         ui.add_space(14.);
+        if self.page == 3 {
+            ui.small("Notes moved here in this version expire after 28 days.");
+        }
         let mut changed = field(ui, &mut r["title"], false, 16., 1., "");
         ui.separator();
         egui::ScrollArea::vertical()
