@@ -12,8 +12,10 @@ Icon=encly-rust
 Type=Application
 Categories=Office;
 EOF
-curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime
-curl -fsSL --retry 3 https://api.github.com/repos/AppImage/type2-runtime/releases/tags/continuous | jq -er '.assets[] | select(.name=="runtime-x86_64") | .digest | sub("^sha256:";"") + "  runtime"' | sha256sum -c -
+gh api repos/AppImage/type2-runtime/releases/tags/continuous > runtime.json
+asset=$(jq -er '.assets[]|select(.name=="runtime-x86_64")|.id' runtime.json)
+gh api -H 'Accept: application/octet-stream' "repos/AppImage/type2-runtime/releases/assets/$asset" > runtime
+jq -er '.assets[]|select(.name=="runtime-x86_64")|.digest|sub("^sha256:";"") + "  runtime"' runtime.json | sha256sum -c -
 mksquashfs AppDir payload -noappend -all-root -comp gzip -no-progress
 file=Encly-Rust-x86_64.AppImage
 cat runtime payload > "$file"
@@ -24,3 +26,4 @@ cmp AppDir/AppRun squashfs-root/AppRun
 rc=0
 timeout 10s xvfb-run -a ./squashfs-root/AppRun || rc=$?
 test "$rc" = 124
+

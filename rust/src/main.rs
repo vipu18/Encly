@@ -1,3 +1,7 @@
+mod features;
+mod privacy;
+mod transfer;
+use features::{tr, Extras};
 mod vault;
 use eframe::egui::{self, Color32, RichText, TextEdit};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -36,7 +40,9 @@ fn main() -> eframe::Result<()> {
         }),
     )
 }
-const PAGES: [&str; 5] = ["Notes", "Tasks", "Archive", "Trash", "Backups"];
+const PAGES: [&str; 7] = [
+    "Notes", "Tasks", "Archive", "Trash", "Backup", "Tags", "Settings",
+];
 struct App {
     path: PathBuf,
     v: Option<Vault>,
@@ -53,7 +59,7 @@ struct App {
     file: String,
     dirty: bool,
     confirm: bool,
-    dark: bool,
+    extra: Extras,
 }
 fn entry(task: bool, pos: usize) -> Value {
     let id = uuid::Uuid::new_v4().to_string();
@@ -63,10 +69,46 @@ fn entry(task: bool, pos: usize) -> Value {
         json!({"uid":id,"title":"","description":"","value":"","date":now(),"dateCreate":now(),"tagUids":[],"isTrash":false,"isPinned":false,"isArchived":false,"color":"none","textSize":null,"lineSpacing":null})
     }
 }
-fn field(ui: &mut egui::Ui, v: &mut Value, multi: bool) -> bool {
+fn field(
+    ui: &mut egui::Ui,
+    v: &mut Value,
+    multi: bool,
+    size: f32,
+    spacing: f32,
+    find: &str,
+) -> bool {
     let mut s = v.as_str().unwrap_or_default().to_string();
+    let mut layout = |ui: &egui::Ui, text: &str, width: f32| {
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width;
+        let format = egui::TextFormat {
+            font_id: egui::FontId::proportional(size),
+            color: ui.visuals().text_color(),
+            line_height: Some(size * (1.25 + spacing * 0.25)),
+            ..Default::default()
+        };
+        let mut cursor = 0;
+        if !find.is_empty() {
+            for (pos, m) in text.match_indices(find).take(500) {
+                job.append(&text[cursor..pos], 0., format.clone());
+                job.append(
+                    m,
+                    0.,
+                    egui::TextFormat {
+                        background: Color32::from_rgb(173, 123, 33),
+                        color: Color32::WHITE,
+                        ..format.clone()
+                    },
+                );
+                cursor = pos + m.len();
+            }
+        }
+        job.append(&text[cursor..], 0., format);
+        ui.fonts(|f| f.layout_job(job))
+    };
     let edit = if multi {
         TextEdit::multiline(&mut s)
+            .layouter(&mut layout)
             .desired_rows(22)
             .hint_text("Write in Markdown…")
     } else {
@@ -108,11 +150,29 @@ impl App {
             file,
             dirty: false,
             confirm: false,
-            dark: true,
+            extra: Extras::default(),
         }
     }
     fn login(&mut self, ui: &mut egui::Ui) {
+        if self.extra.recovery {
+            self.recovery(ui);
+            return;
+        }
         let create = !self.path.exists();
+        if !create && ui.button("Recover with 12 words").clicked() {
+            self.extra.recovery = true;
+            self.pass.zeroize();
+            return;
+        }
+        let wait = std::fs::read_to_string(self.path.with_extension("pause"))
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        if wait > now() {
+            ui.label("Please wait a moment before retrying.");
+            return;
+        }
+
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.22);
             ui.heading(RichText::new("Encly").size(38.).strong());
@@ -155,12 +215,27 @@ impl App {
                     return;
                 }
                 match Vault::unlock(&self.path, &self.pass, create) {
-                    Ok(v) => {
+                    Ok(mut v) => {
+                        let notes = v.data["notes"].as_array_mut().unwrap();
+                        let old = notes.len();
+                        notes.retain(|n| {
+                            n["isTrash"] != true
+                                || n["_trashed"]
+                                    .as_u64()
+                                    .is_none_or(|t| now().saturating_sub(t) < 28 * 86400000)
+                        });
+                        self.dirty = old != notes.len();
                         self.v = Some(v);
                         self.last = Instant::now();
                         self.msg.clear()
                     }
-                    Err(e) => self.msg = e.into(),
+                    Err(e) => {
+                        self.msg = e.into();
+                        let _ = std::fs::write(
+                            self.path.with_extension("pause"),
+                            (now() + 2500).to_string(),
+                        );
+                    }
                 }
                 self.pass.zeroize();
                 self.repeat.zeroize();
@@ -196,27 +271,13 @@ impl App {
         ui.add_space(12.);
         if ui.button("Export encrypted copy").clicked() {
             v.data["exportedAt"] = json!(now());
-            self.msg = match vault::export(&p, &self.words, &v.data) {
+            self.msg = match vault::export(&p, &self.words, &transfer::portable(&v.data)) {
                 Ok(_) => "Encrypted backup saved. Keep the recovery words.",
                 Err(e) => e,
             }
             .into();
         }
         ui.separator();
-        ui.label("Plaintext export includes archived notes and tasks. Trash is excluded.");
-        if ui
-            .add_enabled(
-                p.extension().is_some_and(|s| s == "md"),
-                egui::Button::new("Export unencrypted Markdown (.md)"),
-            )
-            .clicked()
-        {
-            self.msg = match vault::markdown(&p, &v.data) {
-                Ok(()) => "Unencrypted Markdown saved.",
-                Err(e) => e,
-            }
-            .into();
-        }
         let empty = ["notes", "tasks", "tags"]
             .iter()
             .all(|k| v.data[*k].as_array().unwrap().is_empty());
@@ -240,6 +301,7 @@ impl App {
     }
     fn edit(&mut self, ui: &mut egui::Ui) {
         let task = self.page == 1;
+        let tags = self.v.as_ref().unwrap().data["tags"].clone();
         let list = self.v.as_mut().unwrap().data[if task { "tasks" } else { "notes" }]
             .as_array_mut()
             .unwrap();
@@ -258,6 +320,11 @@ impl App {
                     0
                 };
                 page == self.page
+                    && (self.extra.filter.is_empty()
+                        || r["categoryTagUid"] == self.extra.filter
+                        || r["tagUids"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|id| id == &self.extra.filter)))
                     && ["title", body]
                         .iter()
                         .any(|k| r[*k].as_str().unwrap_or("").to_lowercase().contains(&q))
@@ -280,10 +347,30 @@ impl App {
             .default_width(230.)
             .show_inside(ui, |ui| {
                 ui.add_space(12.);
-                ui.heading(format!("{}   {}", PAGES[self.page], ids.len()));
+                ui.heading(format!(
+                    "{}   {}",
+                    tr(self.extra.lang, PAGES[self.page]),
+                    ids.len()
+                ));
                 ui.add_space(10.);
                 ui.add(TextEdit::singleline(&mut self.query).hint_text("Search…"));
                 ui.add_space(8.);
+                egui::ComboBox::from_id_salt("tag-filter")
+                    .selected_text(if self.extra.filter.is_empty() {
+                        "All tags"
+                    } else {
+                        "Filtered by tag"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.extra.filter, String::new(), "All tags");
+                        for t in tags.as_array().unwrap() {
+                            ui.selectable_value(
+                                &mut self.extra.filter,
+                                t["uid"].as_str().unwrap_or("").to_owned(),
+                                t["name"].as_str().unwrap_or(""),
+                            );
+                        }
+                    });
                 if self.page < 2
                     && ui
                         .add_sized(
@@ -293,6 +380,9 @@ impl App {
                         .clicked()
                 {
                     self.query.clear();
+                    self.extra.filter.clear();
+                    self.extra.find.clear();
+                    self.confirm = false;
                     self.selected = Some(list.len());
                     list.push(entry(task, list.len()));
                     self.dirty = true;
@@ -336,12 +426,15 @@ impl App {
         let r = &mut list[i];
         let mut remove = false;
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.preview, false, "Edit");
-            ui.selectable_value(&mut self.preview, true, "Preview");
+            ui.selectable_value(&mut self.preview, false, tr(self.extra.lang, "Edit"));
+            ui.selectable_value(&mut self.preview, true, tr(self.extra.lang, "Preview"));
             ui.separator();
             if task {
                 let mut done = r["isCompleted"] == true;
-                if ui.checkbox(&mut done, "Done").changed() {
+                if ui
+                    .checkbox(&mut done, tr(self.extra.lang, "Done"))
+                    .changed()
+                {
                     r["isCompleted"] = json!(done);
                     r["completedDate"] = if done { json!(now()) } else { Value::Null };
                     self.dirty = true
@@ -353,8 +446,14 @@ impl App {
                     ("isTrash", "Trash", "Restore"),
                 ] {
                     let yes = r[k] == true;
-                    if ui.button(if yes { b } else { a }).clicked() {
+                    if ui
+                        .button(tr(self.extra.lang, if yes { b } else { a }))
+                        .clicked()
+                    {
                         r[k] = json!(!yes);
+                        if k == "isTrash" {
+                            r["_trashed"] = if yes { Value::Null } else { json!(now()) }
+                        }
                         self.dirty = true
                     }
                 }
@@ -382,11 +481,14 @@ impl App {
             return;
         }
         ui.add_space(14.);
-        let mut changed = field(ui, &mut r["title"], false);
+        let mut changed = field(ui, &mut r["title"], false, 16., 1., "");
         ui.separator();
         egui::ScrollArea::vertical()
             .id_salt(("body", i))
             .show(ui, |ui| {
+                if !self.preview {
+                    changed |= features::controls(ui, r, task, &tags, &mut self.extra.find);
+                }
                 if self.preview {
                     CommonMarkViewer::new().show(
                         ui,
@@ -394,7 +496,9 @@ impl App {
                         r[body].as_str().unwrap_or_default(),
                     );
                 } else {
-                    changed |= field(ui, &mut r[body], true);
+                    let size = r["textSize"].as_f64().unwrap_or(16.).clamp(10., 32.) as f32;
+                    let spacing = r["lineSpacing"].as_u64().unwrap_or(1).min(2) as f32;
+                    changed |= field(ui, &mut r[body], true, size, spacing, &self.extra.find);
                 }
             });
         if changed {
@@ -408,7 +512,33 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_secs(1));
-        let mut lock = self.v.is_some() && self.last.elapsed() >= Duration::from_secs(300);
+        self.appearance(ctx);
+        let opts = self
+            .v
+            .as_ref()
+            .map(|v| v.data["_ui"].clone())
+            .unwrap_or_default();
+        let signal = self
+            .extra
+            .guard
+            .tick(ctx, opts["away"].as_u64().unwrap_or(15).min(1800));
+        let mut lock = self.v.is_some()
+            && (signal
+                || self.last.elapsed().as_secs()
+                    >= opts["idle"].as_u64().unwrap_or(300).clamp(5, 1800));
+        if self.v.is_some()
+            && (lock || opts["shield"] != false && !ctx.input(|i| i.focused))
+            && !self.dirty
+        {
+            if lock {
+                self.relock()
+            }
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.centered_and_justified(|ui| ui.heading("Encly · Hidden"));
+            });
+            return;
+        }
+
         if ctx.input(|i| {
             i.events.iter().any(|e| {
                 matches!(
@@ -432,7 +562,7 @@ impl eframe::App for App {
             } else if self.dirty {
                 "Saving…"
             } else {
-                "Saved locally   •   Locks after 5 minutes of inactivity"
+                "Saved locally   •   SQLCipher"
             });
             ui.add_space(4.);
         });
@@ -452,13 +582,20 @@ impl eframe::App for App {
                         if ui
                             .add_sized(
                                 [124., 36.],
-                                egui::SelectableLabel::new(i == self.page, *title),
+                                egui::SelectableLabel::new(
+                                    i == self.page,
+                                    tr(self.extra.lang, title),
+                                ),
                             )
                             .clicked()
                         {
                             self.selected = None;
                             self.query.clear();
+                            self.extra.filter.clear();
+                            self.extra.find.clear();
+                            self.confirm = false;
                             self.page = i;
+                            self.extra.reset();
                             self.preview = false;
                             self.words.zeroize();
                             self.confirm = false;
@@ -466,15 +603,7 @@ impl eframe::App for App {
                         }
                     }
                     ui.add_space(24.);
-                    if ui.button("Switch theme").clicked() {
-                        self.dark = !self.dark;
-                        ctx.set_visuals(if self.dark {
-                            egui::Visuals::dark()
-                        } else {
-                            egui::Visuals::light()
-                        })
-                    }
-                    if ui.button("Lock now").clicked() {
+                    if ui.button(tr(self.extra.lang, "Lock now")).clicked() {
                         lock = true
                     }
                 });
@@ -483,11 +612,19 @@ impl eframe::App for App {
             if self.v.is_none() {
                 self.login(ui)
             } else if self.page == 4 {
-                self.backup(ui)
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.backup(ui);
+                    self.transfers(ui);
+                });
+            } else if self.page == 5 {
+                egui::ScrollArea::vertical().show(ui, |ui| self.tags(ui));
+            } else if self.page == 6 {
+                egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui));
             } else {
                 self.edit(ui)
             }
         });
+        self.extra.guard.watch(ctx);
         if self.dirty {
             match self.v.as_ref().unwrap().save(&self.path, true) {
                 Ok(()) => {
@@ -505,10 +642,17 @@ impl eframe::App for App {
             }
         }
         if lock {
-            self.words.zeroize();
-            self.v = None;
-            let _ = std::process::Command::new(std::env::current_exe().unwrap()).exec();
-            std::process::exit(1);
+            self.relock()
         }
+    }
+}
+impl App {
+    fn relock(&mut self) {
+        self.extra.guard.stop();
+        self.extra.reset();
+        self.words.zeroize();
+        self.v = None;
+        let _ = std::process::Command::new(std::env::current_exe().unwrap()).exec();
+        std::process::exit(1);
     }
 }

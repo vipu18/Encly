@@ -93,7 +93,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     }
     Ok(v)
 }
-fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     let dir = path.parent().ok_or(IO)?;
     let mut f = NamedTempFile::new_in(dir).map_err(|_| IO)?;
     f.write_all(bytes)

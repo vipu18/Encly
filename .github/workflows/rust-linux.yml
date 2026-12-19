@@ -26,6 +26,8 @@ jobs:
             cargo test --locked --release --manifest-path rust/Cargo.toml keyring_session -- --ignored
           '
       - run: bash rust/package.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         with:
           name: Encly-Rust-Linux
