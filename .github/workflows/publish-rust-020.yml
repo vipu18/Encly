@@ -1,0 +1,41 @@
+name: Publish Rust 0.2.0 preview
+on:
+  push:
+    branches: [rust-egui]
+    paths: [.github/workflows/publish-rust-020.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'vipu18/Encly'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish tested Linux binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: vipu18/Encly
+        run: |
+          set -euo pipefail
+          gh api repos/vipu18/Encly/actions/artifacts/17320456091/zip > build.zip
+          echo '8855ba2092e615574ee0084c021c9489a8d1b5254aced82a6e6571a7b6b903b7  build.zip' | sha256sum -c -
+          file=Encly-Rust-x86_64.AppImage
+          unzip build.zip "$file" "$file.sha256"
+          echo "54491fdbd0c22b73b8bbbf18592cc8b9e61bf7ebe991b8404f7d450e55abf674  $file" | sha256sum -c -
+          sha256sum -c "$file.sha256"
+          cat > notes.md <<'NOTES'
+          Native Rust and egui preview for Linux x86-64. Includes SQLCipher storage, recovery, tags, subtasks, Markdown editing and encrypted backups.
+
+          **Back up Rust 0.1 data before upgrading.** Conversion to SQLCipher is one-way. The Kotlin app uses a separate vault. This preview has not been independently audited. Linux privacy masking cannot prevent screenshots.
+
+          Download both assets to the same directory. Use an unlocked Secret Service provider such as KWallet and install secret-tool (libsecret on CachyOS).
+
+          ```bash
+          sha256sum -c Encly-Rust-x86_64.AppImage.sha256
+          chmod +x Encly-Rust-x86_64.AppImage
+          ./Encly-Rust-x86_64.AppImage
+          ```
+
+          [Setup and limitations](https://github.com/vipu18/Encly/tree/rust-egui/rust) · [Build and tests](https://github.com/vipu18/Encly/actions/runs/50514187911)
+          NOTES
+          gh release create rust-v0.2.0 "$file" "$file.sha256" --prerelease --target ab14ceeed02d36c8cca7f9cd5f03d3f441e84c33 --title 'Encly Rust v0.2.0 · Linux AppImage preview' --notes-file notes.md
