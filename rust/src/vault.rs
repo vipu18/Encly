@@ -278,4 +278,35 @@ mod tests {
         assert_eq!(open(&v.key, &b, 56).unwrap(), v.data);
         assert!(open(&derive("wrong", &salt, b"device").unwrap(), &b, 56).is_err());
     }
+    #[test]
+    fn independent_fixture() {
+        let h = include_str!("../fixture.txt").trim();
+        let bytes: Vec<u8> = (0..h.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.enclybak");
+        fs::write(&path, bytes).unwrap();
+        let words = "abandon ".repeat(11) + "about";
+        assert_eq!(import(&path, &words).unwrap()["notes"][0]["value"], "hello");
+    }
+    #[test]
+    #[ignore = "requires an isolated disposable Secret Service"]
+    fn keyring_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.bin");
+        let pass = "test four five six seven";
+        let mut v = Vault::unlock(&path, pass, true).unwrap();
+        let mut note = crate::entry(false, 0);
+        note["title"] = json!("keyring round trip");
+        v.data["notes"] = json!([note]);
+        v.save(&path, true).unwrap();
+        drop(v);
+        assert!(Vault::unlock(&path, "bad password", false).is_err());
+        assert_eq!(
+            Vault::unlock(&path, pass, false).unwrap().data["notes"][0]["title"],
+            "keyring round trip"
+        );
+    }
 }

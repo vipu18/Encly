@@ -15,9 +15,15 @@ jobs:
         with:
           workspaces: rust
           cache-on-failure: true
-      - run: cargo build --release --manifest-path rust/Cargo.toml
-      - run: cargo test --release --manifest-path rust/Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth mesa-vulkan-drivers squashfs-tools libsecret-tools gnome-keyring dbus-x11
+      - run: cargo build --locked --release --manifest-path rust/Cargo.toml
+      - run: cargo test --locked --release --manifest-path rust/Cargo.toml
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 xvfb xauth mesa-vulkan-drivers squashfs-tools libsecret-tools gnome-keyring dbus-x11
+      - name: Create and reopen a vault with Secret Service
+        run: |
+          dbus-run-session -- bash -ec '
+            printf "%s" "ci-only-password" | gnome-keyring-daemon --replace --daemonize --unlock --components=secrets >/dev/null
+            cargo test --locked --release --manifest-path rust/Cargo.toml keyring_session -- --ignored
+          '
       - run: bash rust/package.sh
       - uses: actions/upload-artifact@v4
         with:
