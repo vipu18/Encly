@@ -202,6 +202,21 @@ impl App {
             }
             .into();
         }
+        ui.separator();
+        ui.label("Plaintext export includes archived notes and tasks. Trash is excluded.");
+        if ui
+            .add_enabled(
+                p.extension().is_some_and(|s| s == "md"),
+                egui::Button::new("Export unencrypted Markdown (.md)"),
+            )
+            .clicked()
+        {
+            self.msg = match vault::markdown(&p, &v.data) {
+                Ok(()) => "Unencrypted Markdown saved.",
+                Err(e) => e,
+            }
+            .into();
+        }
         let empty = ["notes", "tasks", "tags"]
             .iter()
             .all(|k| v.data[*k].as_array().unwrap().is_empty());
@@ -394,7 +409,18 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_secs(1));
         let mut lock = self.v.is_some() && self.last.elapsed() >= Duration::from_secs(300);
-        if ctx.input(|i| !i.events.is_empty()) {
+        if ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::MouseWheel { .. }
+                        | egui::Event::Paste(_)
+                )
+            })
+        }) {
             self.last = Instant::now()
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
@@ -466,7 +492,9 @@ impl eframe::App for App {
             match self.v.as_ref().unwrap().save(&self.path, true) {
                 Ok(()) => {
                     self.dirty = false;
-                    self.msg.clear()
+                    if self.msg.starts_with("UNSAVED") {
+                        self.msg.clear()
+                    }
                 }
                 Err(e) => {
                     self.msg =

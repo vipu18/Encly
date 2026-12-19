@@ -174,7 +174,11 @@ impl Vault {
                 return Err("Use 12–128 characters with at least five distinct characters.");
             }
             let salt = random();
-            let key = derive(pass, &salt, &device(&salt, true)?)?;
+            let secret = device(&salt, true)?;
+            if secret != device(&salt, false)? {
+                return Err("Keyring verification failed. Vault was not created.");
+            }
+            let key = derive(pass, &salt, &secret)?;
             let v = Self {
                 salt,
                 key,
@@ -309,4 +313,41 @@ mod tests {
             "keyring round trip"
         );
     }
+}
+
+pub fn markdown(path: &Path, data: &Value) -> Result<()> {
+    if path.extension().and_then(|s| s.to_str()) != Some("md") {
+        return Err("Choose a new filename ending in .md");
+    }
+    let mut out = Zeroizing::new(String::new());
+    for note in data["notes"].as_array().ok_or(BAD)? {
+        if note["isTrash"] == true {
+            continue;
+        }
+        out.push_str(&format!(
+            "# {}\n\n{}\n\n",
+            note["title"].as_str().unwrap_or(""),
+            note["value"].as_str().unwrap_or("")
+        ));
+    }
+    out.push_str("# Tasks\n\n");
+    for t in data["tasks"].as_array().ok_or(BAD)? {
+        out.push_str(&format!(
+            "- [{}] {}\n  {}\n",
+            if t["isCompleted"] == true { "x" } else { " " },
+            t["title"].as_str().unwrap_or(""),
+            t["description"].as_str().unwrap_or("")
+        ));
+    }
+    write(path, out.as_bytes(), false)
+}
+#[test]
+fn markdown_omits_trash() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("test.md");
+    let data = json!({"notes":[{"title":"keep","value":"text"},{"title":"deleted","isTrash":true}],"tasks":[]});
+    markdown(&p, &data).unwrap();
+    let s = fs::read_to_string(&p).unwrap();
+    assert!(s.contains("keep") && !s.contains("deleted"));
+    assert!(markdown(&p, &data).is_err());
 }
