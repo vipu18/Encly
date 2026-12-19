@@ -17,6 +17,13 @@ jobs:
           cache-on-failure: true
       - run: cargo build --release --manifest-path rust/Cargo.toml
       - run: cargo test --release --manifest-path rust/Cargo.toml
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth mesa-vulkan-drivers squashfs-tools libsecret-tools gnome-keyring dbus-x11
+      - run: bash rust/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Encly-Rust-Linux
+          path: Encly-Rust-x86_64.AppImage*
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: rust-lock
