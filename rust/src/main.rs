@@ -1,3 +1,4 @@
+mod blocks;
 mod features;
 mod privacy;
 mod transfer;
@@ -287,6 +288,8 @@ impl App {
         {
             match vault::import(&p, &self.words) {
                 Ok(data) => {
+                    let mut data = data;
+                    blocks::restore(&mut data);
                     v.data = data;
                     self.dirty = true;
                     self.words.zeroize();

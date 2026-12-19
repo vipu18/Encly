@@ -177,7 +177,7 @@ impl App {
             ui.label(RichText::new(&x.next).strong());
         } else {
             if x.action == 1 {
-                ui.label("Opens a separate vault. Its existence can be detected by inspecting local files.")
+                ui.label("Opens a separate vault. Its existence can be detected by inspecting local files.");
             }
             if x.action == 2 {
                 ui.colored_label(Color32::LIGHT_RED,"Entering this passphrase on the lock screen permanently removes both local vaults without another prompt. Backups are untouched. This is not physical secure erasure.");

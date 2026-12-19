@@ -38,3 +38,16 @@ jobs:
           name: rust-lock
           path: rust/Cargo.lock
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exchange a synthetic encrypted backup with the upstream Kotlin codec
+        run: |
+          export EXCHANGE_DIR="$(mktemp -d)"
+          cargo test --locked --release --manifest-path rust/Cargo.toml kotlin_exchange -- --ignored
+          cp rust/BackupExchangeTest.kt core/security/src/desktopTest/kotlin/
+          bash gradlew :core:security:desktopTest --tests '*BackupExchangeTest*'
+          test -s "$EXCHANGE_DIR/reply"
+          cargo test --locked --release --manifest-path rust/Cargo.toml kotlin_exchange -- --ignored

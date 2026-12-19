@@ -12,6 +12,7 @@ pub fn portable(d: &Value) -> Value {
     copy.as_object_mut().unwrap().remove("_ui");
     for n in copy["notes"].as_array_mut().unwrap() {
         n.as_object_mut().unwrap().remove("_trashed");
+        blocks::encode(n);
     }
     copy
 }
