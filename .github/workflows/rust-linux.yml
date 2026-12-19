@@ -16,7 +16,7 @@ jobs:
           workspaces: rust
           cache-on-failure: true
       - run: sudo apt-get update && sudo apt-get install -y libssl-dev
-      - run: cargo build --release --manifest-path rust/Cargo.toml
+      - run: cargo build --locked --release --manifest-path rust/Cargo.toml
       - run: cargo test --locked --release --manifest-path rust/Cargo.toml
       - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-x11-0 xvfb xauth mesa-vulkan-drivers squashfs-tools libsecret-tools gnome-keyring dbus-x11
       - name: Create and reopen a vault with Secret Service

@@ -16,11 +16,7 @@ use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 pub type Result<T> = std::result::Result<T, &'static str>;
 type Key = Zeroizing<[u8; 32]>;
-pub struct Vault {
-    pub data: Value,
-    salt: [u8; 32],
-    key: Key,
-}
+include!("store.rs");
 const LIMIT: usize = 64 * 1024 * 1024;
 const IO: &str = "File operation failed. Check the path, permissions and available space.";
 const BAD: &str = "Cannot unlock. Check the secret and file integrity.";
@@ -165,47 +161,6 @@ fn open(key: &Key, b: &[u8], n: usize) -> Result<Value> {
     }
     Ok(data)
 }
-impl Vault {
-    pub fn unlock(path: &Path, pass: &str, create: bool) -> Result<Self> {
-        if create {
-            if !(12..=128).contains(&pass.chars().count())
-                || pass.chars().collect::<std::collections::HashSet<_>>().len() < 5
-            {
-                return Err("Use 12–128 characters with at least five distinct characters.");
-            }
-            let salt = random();
-            let secret = device(&salt, true)?;
-            if secret != device(&salt, false)? {
-                return Err("Keyring verification failed. Vault was not created.");
-            }
-            let key = derive(pass, &salt, &secret)?;
-            let v = Self {
-                salt,
-                key,
-                data: json!({"schema":6,"exportedAt":now(),"notes":[],"tasks":[],"tags":[],"settings":{}}),
-            };
-            v.save(path, false)?;
-            Ok(v)
-        } else {
-            let bytes = read(path)?;
-            if bytes.len() < 72 || !bytes.starts_with(b"ENCLYRS1") {
-                return Err(BAD);
-            }
-            let salt: [u8; 32] = bytes[8..40].try_into().unwrap();
-            let key = derive(pass, &salt, &device(&salt, false)?)?;
-            Ok(Self {
-                data: open(&key, &bytes, 56)?,
-                key,
-                salt,
-            })
-        }
-    }
-    pub fn save(&self, path: &Path, replace: bool) -> Result<()> {
-        let mut h = b"ENCLYRS1".to_vec();
-        h.extend(self.salt);
-        write(path, &seal(&self.key, h, &self.data)?, replace)
-    }
-}
 fn backup_key(words: &str, salt: &[u8]) -> Result<Key> {
     let phrase = Zeroizing::new(
         words
@@ -267,22 +222,6 @@ mod tests {
         assert!(import(&f, &words).is_err());
     }
     #[test]
-    fn local() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("vault");
-        let salt = random();
-        let key = derive("sample passphrase", &salt, b"device").unwrap();
-        let v = Vault {
-            salt,
-            key,
-            data: json!({"schema":6,"tags":[],"notes":[],"tasks":[]}),
-        };
-        v.save(&path, false).unwrap();
-        let b = read(&path).unwrap();
-        assert_eq!(open(&v.key, &b, 56).unwrap(), v.data);
-        assert!(open(&derive("wrong", &salt, b"device").unwrap(), &b, 56).is_err());
-    }
-    #[test]
     fn independent_fixture() {
         let h = include_str!("../fixture.txt").trim();
         let bytes: Vec<u8> = (0..h.len())
@@ -312,6 +251,28 @@ mod tests {
             Vault::unlock(&path, pass, false).unwrap().data["notes"][0]["title"],
             "keyring round trip"
         );
+        let v = Vault::unlock(&path, pass, false).unwrap();
+        let changed = "another passphrase test";
+        let decoy = "this is the other account";
+        let wipe = "test wipe on temp dir only";
+        let words = bip39::Mnemonic::generate(12).unwrap().to_string();
+        v.configure(&path, pass, 0, changed).unwrap();
+        assert!(Vault::unlock(&path, pass, false).is_err());
+        v.configure(&path, changed, 1, decoy).unwrap();
+        assert!(v.configure(&path, changed, 2, decoy).is_err());
+        assert_eq!(
+            Vault::unlock(&path, decoy, false).unwrap().data["notes"],
+            json!([])
+        );
+        v.configure(&path, changed, 3, &words).unwrap();
+        drop(v);
+        Vault::recover(&path, &words, pass).unwrap();
+        let v = Vault::unlock(&path, pass, false).unwrap();
+        assert_eq!(v.data["notes"][0]["title"], "keyring round trip");
+        v.configure(&path, pass, 2, wipe).unwrap();
+        drop(v);
+        assert!(Vault::unlock(&path, wipe, false).is_err());
+        assert!(!path.exists());
     }
 }
 
